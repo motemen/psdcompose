@@ -14,6 +14,24 @@ func stripPSDToolPrefix(name string) string {
 	return strings.TrimLeft(name, "!*")
 }
 
+type psdToolPrefix int
+
+const (
+	prefixNone  psdToolPrefix = iota
+	prefixRadio               // *
+	prefixForce               // !
+)
+
+func getPSDToolPrefix(name string) psdToolPrefix {
+	if strings.HasPrefix(name, "*") {
+		return prefixRadio
+	}
+	if strings.HasPrefix(name, "!") {
+		return prefixForce
+	}
+	return prefixNone
+}
+
 func usage() {
 	fmt.Fprintf(os.Stderr, `Usage:
   psdcompose list <file.psd>
@@ -139,7 +157,11 @@ func setVisibility(l *psd.Layer, visible bool) {
 }
 
 // selectLayer finds a layer by path segments and makes it visible,
-// hiding its siblings in the same group (exclusive switch).
+// applying PSDTool-style prefix rules:
+//   - `*` (radio): hide other `*`-prefixed siblings, show target
+//   - `!` (force): always visible, no-op
+//   - (none): just show the target, don't touch siblings
+//
 // Parent folders along the path are also made visible.
 func selectLayer(layers []psd.Layer, segments []string, depth int) bool {
 	if depth >= len(segments) {
@@ -150,9 +172,20 @@ func selectLayer(layers []psd.Layer, segments []string, depth int) bool {
 			continue
 		}
 		if depth == len(segments)-1 {
-			// 同グループの兄弟を非表示にし、対象を表示
-			for j := range layers {
-				setVisibility(&layers[j], j == i)
+			prefix := getPSDToolPrefix(layers[i].Name)
+			switch prefix {
+			case prefixForce:
+				// ! 付きは常に表示、何もしない
+			case prefixRadio:
+				// * 付き同士で排他選択
+				for j := range layers {
+					if getPSDToolPrefix(layers[j].Name) == prefixRadio {
+						setVisibility(&layers[j], j == i)
+					}
+				}
+			default:
+				// プレフィックスなし → 対象を表示にするだけ
+				setVisibility(&layers[i], true)
 			}
 			return true
 		}

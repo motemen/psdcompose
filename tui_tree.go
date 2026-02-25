@@ -130,26 +130,47 @@ func (tm *treeModel) collapse() {
 }
 
 // toggle changes visibility of the layer at cursor position.
-// For layers inside a folder: PSDTool-style exclusive switch (siblings hidden, target shown).
-// For top-level layers or folders themselves: simple visibility flip.
+// Applies PSDTool prefix rules:
+//   - `!` (force): no-op, always visible
+//   - `*` (radio): exclusive switch among `*`-prefixed siblings only
+//   - (none): simple visibility flip, no effect on siblings
 func (tm *treeModel) toggle() {
 	if len(tm.flatList) == 0 {
 		return
 	}
 	node := tm.flatList[tm.cursor]
+	prefix := getPSDToolPrefix(node.layer.Name)
 
-	if node.parent != nil && !node.layer.Folder() {
-		// Inside a folder: exclusive switch among siblings
-		for _, sibling := range node.parent.children {
-			setVisibility(sibling.layer, sibling == node)
+	switch prefix {
+	case prefixForce:
+		// ! 付きは常に表示、toggle無視
+		return
+	case prefixRadio:
+		// * 付き同士で排他切り替え
+		var siblings []*treeNode
+		if node.parent != nil {
+			siblings = node.parent.children
+		} else {
+			siblings = tm.roots
+		}
+		for _, sibling := range siblings {
+			if getPSDToolPrefix(sibling.layer.Name) == prefixRadio {
+				setVisibility(sibling.layer, sibling == node)
+			}
 		}
 		// Ensure parent chain is visible
 		for p := node.parent; p != nil; p = p.parent {
 			setVisibility(p.layer, true)
 		}
-	} else {
-		// Top-level or folder: simple flip
+	default:
+		// プレフィックスなし → 単純にvisibility flip
 		setVisibility(node.layer, !node.layer.Visible())
+		// If turning on, ensure parent chain is visible
+		if node.layer.Visible() {
+			for p := node.parent; p != nil; p = p.parent {
+				setVisibility(p.layer, true)
+			}
+		}
 	}
 }
 
@@ -174,10 +195,26 @@ func (tm *treeModel) render(width int) string {
 		node := tm.flatList[i]
 		isCursor := i == tm.cursor
 
-		// Checkbox
-		check := "[ ] "
-		if node.layer.Visible() {
-			check = "[x] "
+		prefix := getPSDToolPrefix(node.layer.Name)
+
+		// Indicator (prefix-dependent): compact single-char
+		var indicator string
+		switch prefix {
+		case prefixForce:
+			// ! 付きはインジケータなし、名前の後にポストフィックス
+			indicator = "  "
+		case prefixRadio:
+			if node.layer.Visible() {
+				indicator = "● "
+			} else {
+				indicator = "○ "
+			}
+		default:
+			if node.layer.Visible() {
+				indicator = "■ "
+			} else {
+				indicator = "□ "
+			}
 		}
 
 		// Fold indicator for folders
@@ -198,8 +235,11 @@ func (tm *treeModel) render(width int) string {
 		if node.layer.Folder() {
 			name += "/"
 		}
+		if prefix == prefixForce {
+			name += " !"
+		}
 
-		line := fmt.Sprintf("%s%s%s%s", indent, fold, check, name)
+		line := fmt.Sprintf("%s%s%s%s", indent, fold, indicator, name)
 
 		// Truncate to width (rune-aware would be better but ok for now)
 		runes := []rune(line)

@@ -133,8 +133,32 @@ func makeFolder(name string, visible bool, children ...psd.Layer) psd.Layer {
 	return l
 }
 
-func TestSelectLayer_ExclusiveSibling(t *testing.T) {
-	// グループ「目」の中に「笑顔」(表示)と「怒り」(非表示)がある
+func TestSelectLayer_RadioExclusiveSibling(t *testing.T) {
+	// * 付きレイヤー同士は排他選択
+	layers := []psd.Layer{
+		makeFolder("目", true,
+			makeLayer("*笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
+			makeLayer("*怒り", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, false),
+		),
+	}
+
+	found := selectLayer(layers, []string{"目", "怒り"}, 0)
+	if !found {
+		t.Fatal("selectLayer should find 目/怒り")
+	}
+	if !layers[0].Layer[1].Visible() {
+		t.Error("*怒り should be visible")
+	}
+	if layers[0].Layer[0].Visible() {
+		t.Error("*笑顔 should be hidden (exclusive among * siblings)")
+	}
+	if !layers[0].Visible() {
+		t.Error("目 folder should be visible")
+	}
+}
+
+func TestSelectLayer_NoPrefixDoesNotHideSiblings(t *testing.T) {
+	// プレフィックスなしは対象を表示にするだけ、兄弟に影響しない
 	layers := []psd.Layer{
 		makeFolder("目", true,
 			makeLayer("笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
@@ -142,7 +166,6 @@ func TestSelectLayer_ExclusiveSibling(t *testing.T) {
 		),
 	}
 
-	// 「怒り」を選択すると「笑顔」は非表示になる
 	found := selectLayer(layers, []string{"目", "怒り"}, 0)
 	if !found {
 		t.Fatal("selectLayer should find 目/怒り")
@@ -150,52 +173,86 @@ func TestSelectLayer_ExclusiveSibling(t *testing.T) {
 	if !layers[0].Layer[1].Visible() {
 		t.Error("怒り should be visible")
 	}
-	if layers[0].Layer[0].Visible() {
-		t.Error("笑顔 should be hidden (exclusive)")
+	// プレフィックスなしなので笑顔はそのまま表示
+	if !layers[0].Layer[0].Visible() {
+		t.Error("笑顔 should remain visible (no prefix, no exclusive)")
 	}
-	// 親フォルダも表示状態になる
-	if !layers[0].Visible() {
-		t.Error("目 folder should be visible")
+}
+
+func TestSelectLayer_ForcePrefix(t *testing.T) {
+	// ! 付きレイヤーは常に表示、selectLayerしても何もしない
+	layers := []psd.Layer{
+		makeFolder("目", true,
+			makeLayer("*笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
+			makeLayer("!常時表示", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
+			makeLayer("*怒り", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, false),
+		),
+	}
+
+	// * 付きを選択しても ! 付きは表示のまま
+	selectLayer(layers, []string{"目", "怒り"}, 0)
+	if !layers[0].Layer[1].Visible() {
+		t.Error("!常時表示 should remain visible")
+	}
+	if !layers[0].Layer[2].Visible() {
+		t.Error("*怒り should be visible")
+	}
+	if layers[0].Layer[0].Visible() {
+		t.Error("*笑顔 should be hidden")
 	}
 }
 
 func TestSelectLayer_PreservesOtherGroups(t *testing.T) {
 	layers := []psd.Layer{
 		makeFolder("目", true,
-			makeLayer("笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
-			makeLayer("怒り", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, false),
+			makeLayer("*笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
+			makeLayer("*怒り", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, false),
 		),
 		makeLayer("背景", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
 	}
 
 	selectLayer(layers, []string{"目", "怒り"}, 0)
 
-	// 他のグループ（背景）は影響を受けない
 	if !layers[1].Visible() {
 		t.Error("背景 should remain visible")
 	}
 }
 
 func TestSelectLayer_StripsPrefix(t *testing.T) {
-	// PSDTool由来のプレフィックス付きレイヤー名
 	layers := []psd.Layer{
 		makeFolder("*目", true,
-			makeLayer("笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
-			makeLayer("怒り", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, false),
+			makeLayer("*笑顔", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
+			makeLayer("*怒り", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, false),
 		),
 		makeLayer("!背景", image.Rect(0, 0, 10, 10), color.NRGBA{}, 255, true),
 	}
 
-	// プレフィックスなしのパスで指定できる
 	found := selectLayer(layers, []string{"目", "怒り"}, 0)
 	if !found {
 		t.Fatal("selectLayer should find *目/怒り via 目/怒り")
 	}
 	if !layers[0].Layer[1].Visible() {
-		t.Error("怒り should be visible")
+		t.Error("*怒り should be visible")
 	}
 	if layers[0].Layer[0].Visible() {
-		t.Error("笑顔 should be hidden")
+		t.Error("*笑顔 should be hidden")
+	}
+}
+
+func TestGetPSDToolPrefix(t *testing.T) {
+	tests := []struct {
+		input string
+		want  psdToolPrefix
+	}{
+		{"*目", prefixRadio},
+		{"!背景", prefixForce},
+		{"笑顔", prefixNone},
+	}
+	for _, tt := range tests {
+		got := getPSDToolPrefix(tt.input)
+		if got != tt.want {
+			t.Errorf("getPSDToolPrefix(%q) = %d, want %d", tt.input, got, tt.want)
+		}
 	}
 }
 
