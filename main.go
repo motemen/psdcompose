@@ -18,6 +18,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `Usage:
   psdcompose list <file.psd>
   psdcompose compose <file.psd> -o <output.png> [layer-path ...]
+  psdcompose tui <file.psd>
 `)
 	os.Exit(1)
 }
@@ -57,6 +58,11 @@ func main() {
 			os.Exit(1)
 		}
 		if err := runCompose(psdFile, outFile, layerPaths); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+	case "tui":
+		if err := runTUI(psdFile); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}

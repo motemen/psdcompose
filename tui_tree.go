@@ -1,0 +1,229 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/oov/psd"
+)
+
+type treeNode struct {
+	layer     *psd.Layer
+	children  []*treeNode
+	depth     int
+	parent    *treeNode
+	collapsed bool // only meaningful for folders
+}
+
+type treeModel struct {
+	roots    []*treeNode
+	flatList []*treeNode // DFS order flattened list
+	cursor   int
+	offset   int // scroll offset
+	height   int // visible row count
+}
+
+// buildTree constructs treeNode tree from psd.Layer tree.
+func buildTree(layers []psd.Layer, depth int, parent *treeNode) []*treeNode {
+	nodes := make([]*treeNode, 0, len(layers))
+	for i := range layers {
+		l := &layers[i]
+		node := &treeNode{
+			layer:  l,
+			depth:  depth,
+			parent: parent,
+		}
+		if l.Folder() {
+			node.children = buildTree(l.Layer, depth+1, node)
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes
+}
+
+// flatten rebuilds flatList in DFS order, respecting collapsed state.
+func (tm *treeModel) flatten() {
+	tm.flatList = tm.flatList[:0]
+	var walk func(nodes []*treeNode)
+	walk = func(nodes []*treeNode) {
+		for _, n := range nodes {
+			tm.flatList = append(tm.flatList, n)
+			if n.layer.Folder() && !n.collapsed {
+				walk(n.children)
+			}
+		}
+	}
+	walk(tm.roots)
+
+	// Clamp cursor after flatten (list may have shrunk)
+	if tm.cursor >= len(tm.flatList) {
+		tm.cursor = len(tm.flatList) - 1
+	}
+	if tm.cursor < 0 {
+		tm.cursor = 0
+	}
+}
+
+func (tm *treeModel) cursorUp() {
+	if tm.cursor > 0 {
+		tm.cursor--
+	}
+	tm.ensureVisible()
+}
+
+func (tm *treeModel) cursorDown() {
+	if tm.cursor < len(tm.flatList)-1 {
+		tm.cursor++
+	}
+	tm.ensureVisible()
+}
+
+func (tm *treeModel) ensureVisible() {
+	if tm.cursor < tm.offset {
+		tm.offset = tm.cursor
+	}
+	if tm.cursor >= tm.offset+tm.height {
+		tm.offset = tm.cursor - tm.height + 1
+	}
+}
+
+// expand expands the folder at cursor, or does nothing for leaves.
+func (tm *treeModel) expand() {
+	if len(tm.flatList) == 0 {
+		return
+	}
+	node := tm.flatList[tm.cursor]
+	if node.layer.Folder() && node.collapsed {
+		node.collapsed = false
+		tm.flatten()
+	}
+}
+
+// collapse collapses the folder at cursor.
+// If cursor is on a leaf or already-collapsed folder, jump to parent and collapse it.
+func (tm *treeModel) collapse() {
+	if len(tm.flatList) == 0 {
+		return
+	}
+	node := tm.flatList[tm.cursor]
+
+	if node.layer.Folder() && !node.collapsed {
+		node.collapsed = true
+		tm.flatten()
+		return
+	}
+
+	// Go to parent and collapse it
+	if node.parent != nil {
+		node.parent.collapsed = true
+		tm.flatten()
+		// Move cursor to the parent
+		for i, n := range tm.flatList {
+			if n == node.parent {
+				tm.cursor = i
+				break
+			}
+		}
+		tm.ensureVisible()
+	}
+}
+
+// toggle changes visibility of the layer at cursor position.
+// For layers inside a folder: PSDTool-style exclusive switch (siblings hidden, target shown).
+// For top-level layers or folders themselves: simple visibility flip.
+func (tm *treeModel) toggle() {
+	if len(tm.flatList) == 0 {
+		return
+	}
+	node := tm.flatList[tm.cursor]
+
+	if node.parent != nil && !node.layer.Folder() {
+		// Inside a folder: exclusive switch among siblings
+		for _, sibling := range node.parent.children {
+			setVisibility(sibling.layer, sibling == node)
+		}
+		// Ensure parent chain is visible
+		for p := node.parent; p != nil; p = p.parent {
+			setVisibility(p.layer, true)
+		}
+	} else {
+		// Top-level or folder: simple flip
+		setVisibility(node.layer, !node.layer.Visible())
+	}
+}
+
+var (
+	cursorStyle = lipgloss.NewStyle().Bold(true).Reverse(true)
+	hiddenStyle = lipgloss.NewStyle().Faint(true)
+)
+
+// render draws the tree for the given width.
+func (tm *treeModel) render(width int) string {
+	if len(tm.flatList) == 0 {
+		return "(no layers)"
+	}
+
+	var sb strings.Builder
+	end := tm.offset + tm.height
+	if end > len(tm.flatList) {
+		end = len(tm.flatList)
+	}
+
+	for i := tm.offset; i < end; i++ {
+		node := tm.flatList[i]
+		isCursor := i == tm.cursor
+
+		// Checkbox
+		check := "[ ] "
+		if node.layer.Visible() {
+			check = "[x] "
+		}
+
+		// Fold indicator for folders
+		fold := ""
+		if node.layer.Folder() {
+			if node.collapsed {
+				fold = "▶ "
+			} else {
+				fold = "▼ "
+			}
+		}
+
+		// Indent
+		indent := strings.Repeat("  ", node.depth)
+
+		// Layer name
+		name := stripPSDToolPrefix(node.layer.Name)
+		if node.layer.Folder() {
+			name += "/"
+		}
+
+		line := fmt.Sprintf("%s%s%s%s", indent, fold, check, name)
+
+		// Truncate to width (rune-aware would be better but ok for now)
+		runes := []rune(line)
+		if len(runes) > width {
+			runes = runes[:width]
+		}
+		line = string(runes)
+		// Pad to width for consistent highlighting
+		pad := width - len([]rune(line))
+		if pad > 0 {
+			line += strings.Repeat(" ", pad)
+		}
+
+		if isCursor {
+			line = cursorStyle.Render(line)
+		} else if !node.layer.Visible() {
+			line = hiddenStyle.Render(line)
+		}
+
+		sb.WriteString(line)
+		if i < end-1 {
+			sb.WriteByte('\n')
+		}
+	}
+
+	return sb.String()
+}
