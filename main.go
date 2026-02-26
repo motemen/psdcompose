@@ -33,63 +33,53 @@ func getPSDToolPrefix(name string) psdToolPrefix {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `Usage:
-  psdcompose list <file.psd>
-  psdcompose compose <file.psd> -o <output.png> [layer-path ...]
-  psdcompose tui <file.psd>
-`)
+	fmt.Fprintf(os.Stderr, "Usage:\n")
+	fmt.Fprintf(os.Stderr, "  psdcompose <file.psd>                              (TUI mode)\n")
+	fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -layers[=tree|list]       (default: tree)\n")
+	fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -write=<output.png> [layer-path ...]\n")
 	os.Exit(1)
 }
 
 func main() {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 2 {
 		usage()
 	}
 
-	subcmd := os.Args[1]
-	psdFile := os.Args[2]
+	psdFile := os.Args[1]
+	args := os.Args[2:]
 
-	switch subcmd {
-	case "list":
-		if err := runList(psdFile); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
+	// Parse flags from remaining args
+	var layersMode, writeFile string
+	var rest []string
+	for _, arg := range args {
+		switch {
+		case arg == "-layers":
+			layersMode = "tree"
+		case strings.HasPrefix(arg, "-layers="):
+			layersMode = strings.TrimPrefix(arg, "-layers=")
+		case strings.HasPrefix(arg, "-write="):
+			writeFile = strings.TrimPrefix(arg, "-write=")
+		default:
+			rest = append(rest, arg)
 		}
-	case "compose":
-		args := os.Args[3:]
-		outFile := ""
-		var layerPaths []string
-		for i := 0; i < len(args); i++ {
-			if args[i] == "-o" {
-				if i+1 >= len(args) {
-					fmt.Fprintf(os.Stderr, "error: -o requires an argument\n")
-					os.Exit(1)
-				}
-				outFile = args[i+1]
-				i++
-			} else {
-				layerPaths = append(layerPaths, args[i])
-			}
-		}
-		if outFile == "" {
-			fmt.Fprintf(os.Stderr, "error: -o <output.png> is required\n")
-			os.Exit(1)
-		}
-		if err := runCompose(psdFile, outFile, layerPaths); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
-	case "tui":
-		if err := runTUI(psdFile); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
+	}
+
+	var err error
+	switch {
+	case layersMode != "":
+		err = runList(psdFile, layersMode)
+	case writeFile != "":
+		err = runCompose(psdFile, writeFile, rest)
 	default:
-		usage()
+		err = runTUI(psdFile)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 }
 
-func runList(psdFile string) error {
+func runList(psdFile string, mode string) error {
 	f, err := os.Open(psdFile)
 	if err != nil {
 		return err
@@ -101,14 +91,21 @@ func runList(psdFile string) error {
 		return fmt.Errorf("decode PSD: %w", err)
 	}
 
-	printLayers(psdImg.Layer, "")
+	switch mode {
+	case "tree":
+		printLayersTree(psdImg.Layer, "")
+	case "list":
+		printLayersList(psdImg.Layer, "")
+	default:
+		return fmt.Errorf("unknown layers mode: %s (use tree or list)", mode)
+	}
 	return nil
 }
 
-func printLayers(layers []psd.Layer, prefix string) {
-	for i := range layers {
+func printLayersTree(layers []psd.Layer, prefix string) {
+	for i := len(layers) - 1; i >= 0; i-- {
 		l := &layers[i]
-		isLast := i == len(layers)-1
+		isLast := i == 0
 		connector := "├── "
 		if isLast {
 			connector = "└── "
@@ -120,7 +117,20 @@ func printLayers(layers []psd.Layer, prefix string) {
 			if isLast {
 				childPrefix = prefix + "    "
 			}
-			printLayers(l.Layer, childPrefix)
+			printLayersTree(l.Layer, childPrefix)
+		}
+	}
+}
+
+func printLayersList(layers []psd.Layer, pathPrefix string) {
+	for i := len(layers) - 1; i >= 0; i-- {
+		l := &layers[i]
+		name := stripPSDToolPrefix(l.Name)
+		path := pathPrefix + name
+		if l.Folder() {
+			printLayersList(l.Layer, path+"/")
+		} else {
+			fmt.Println(path)
 		}
 	}
 }
