@@ -118,6 +118,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tree.cursorUp()
 		case "down", "j":
 			m.tree.cursorDown()
+		case "pgup":
+			m.tree.pageUp()
+		case "pgdown":
+			m.tree.pageDown()
 		case "enter", " ":
 			m.tree.toggle()
 			return m, m.composeCmd()

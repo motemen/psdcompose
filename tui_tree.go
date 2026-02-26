@@ -80,6 +80,22 @@ func (tm *treeModel) cursorDown() {
 	tm.ensureVisible()
 }
 
+func (tm *treeModel) pageUp() {
+	tm.cursor -= tm.height
+	if tm.cursor < 0 {
+		tm.cursor = 0
+	}
+	tm.ensureVisible()
+}
+
+func (tm *treeModel) pageDown() {
+	tm.cursor += tm.height
+	if tm.cursor >= len(tm.flatList) {
+		tm.cursor = len(tm.flatList) - 1
+	}
+	tm.ensureVisible()
+}
+
 func (tm *treeModel) ensureVisible() {
 	if tm.cursor < tm.offset {
 		tm.offset = tm.cursor
@@ -217,7 +233,7 @@ func (tm *treeModel) render(width int) string {
 			}
 		}
 
-		// Fold indicator for folders (placed after visibility indicator)
+		// Fold indicator for folders
 		fold := ""
 		if node.layer.Folder() {
 			if node.collapsed {
@@ -227,12 +243,8 @@ func (tm *treeModel) render(width int) string {
 			}
 		}
 
-		// Indent: folders at this depth use 2-space indent per level,
-		// non-folders get 1 extra space so they sit inside the parent's fold marker.
-		indent := strings.Repeat("  ", node.depth)
-		if !node.layer.Folder() && node.depth > 0 {
-			indent += " "
-		}
+		// Indent: 4-space per depth level so parent's fold and child's indicator don't overlap.
+		indent := strings.Repeat("    ", node.depth)
 
 		// Layer name
 		name := stripPSDToolPrefix(node.layer.Name)
@@ -240,7 +252,13 @@ func (tm *treeModel) render(width int) string {
 			name += "/"
 		}
 
-		line := fmt.Sprintf("%s%s%s%s", indent, indicator, fold, name)
+		// Order: indent, fold, indicator, name
+		// Folders: "    ▼ ● name/"  — fold before indicator so indicators align vertically
+		// Leaves:  "      ● name"  — extra 2 spaces in place of fold to keep alignment
+		if !node.layer.Folder() {
+			indent += "  "
+		}
+		line := fmt.Sprintf("%s%s%s%s", indent, fold, indicator, name)
 
 		// Truncate to width (rune-aware would be better but ok for now)
 		runes := []rune(line)
