@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,14 +21,22 @@ type composeDoneMsg struct {
 	pngData []byte
 }
 
+type exportDoneMsg struct {
+	path string
+	err  error
+}
+
 type model struct {
-	layers     []psd.Layer
-	canvasRect image.Rectangle
-	tree       treeModel
-	termW      int
-	termH      int
-	previewPNG []byte
-	imageDirty bool // true when image needs to be (re-)transmitted
+	layers      []psd.Layer
+	canvasRect  image.Rectangle
+	tree        treeModel
+	termW       int
+	termH       int
+	previewPNG  []byte
+	imageDirty  bool // true when image needs to be (re-)transmitted
+	baseName    string
+	exportCount int
+	statusMsg   string
 }
 
 func runTUI(psdFile string) error {
@@ -44,9 +53,13 @@ func runTUI(psdFile string) error {
 
 	roots := buildTree(psdImg.Layer, 0, nil)
 
+	base := filepath.Base(psdFile)
+	baseName := strings.TrimSuffix(base, filepath.Ext(base))
+
 	m := model{
 		layers:     psdImg.Layer,
 		canvasRect: psdImg.Config.Rect,
+		baseName:   baseName,
 		tree: treeModel{
 			roots:  roots,
 			height: 20, // updated on WindowSizeMsg
@@ -70,6 +83,17 @@ func (m model) composeCmd() tea.Cmd {
 	}
 }
 
+func (m model) exportCmd() tea.Cmd {
+	layers := m.layers
+	canvasRect := m.canvasRect
+	path := fmt.Sprintf("%s_%03d.png", m.baseName, m.exportCount)
+	return func() tea.Msg {
+		canvas := composeLayers(canvasRect, layers)
+		err := writePNG(path, canvas)
+		return exportDoneMsg{path: path, err: err}
+	}
+}
+
 func (m model) Init() tea.Cmd {
 	return m.composeCmd()
 }
@@ -81,7 +105,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.termW = msg.Width
 		m.termH = msg.Height
-		m.tree.height = msg.Height - 2 // room for border
+		m.tree.height = msg.Height - 4 // room for border + help + status
 		m.tree.ensureVisible()
 		m.imageDirty = true
 		return m, m.composeCmd()
@@ -101,6 +125,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tree.collapse()
 		case "right", "l":
 			m.tree.expand()
+		case "e":
+			m.exportCount++
+			m.statusMsg = "Exporting..."
+			return m, m.exportCmd()
+		}
+
+	case exportDoneMsg:
+		if msg.err != nil {
+			m.statusMsg = fmt.Sprintf("Error: %v", msg.err)
+		} else {
+			m.statusMsg = fmt.Sprintf("Saved to %s", msg.path)
 		}
 
 	case composeDoneMsg:
@@ -152,17 +187,26 @@ func (m model) View() string {
 		maxImgCols, m.termH,
 	)
 
-	// --- Left pane: layer tree ---
+	// --- Left pane: layer tree + status + help ---
 	contentWidth := leftWidth - 2 // border takes 2
 	if contentWidth < 1 {
 		contentWidth = 1
 	}
 	treeContent := m.tree.render(contentWidth)
+
+	// Build footer lines inside the border
+	helpLine := lipgloss.NewStyle().Faint(true).Render("j/k:移動 ←→:開閉 Space:切替 e:書出 q:終了")
+	footer := helpLine
+	if m.statusMsg != "" {
+		footer = m.statusMsg + "\n" + footer
+	}
+	treeWithFooter := treeContent + "\n" + footer
+
 	treePane := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		Width(contentWidth).
 		Height(m.termH - 2).
-		Render(treeContent)
+		Render(treeWithFooter)
 
 	// --- Right pane: image placeholder text ---
 	// Build placeholder line-by-line, each wrapped in foreground color

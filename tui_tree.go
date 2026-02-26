@@ -47,7 +47,8 @@ func (tm *treeModel) flatten() {
 	tm.flatList = tm.flatList[:0]
 	var walk func(nodes []*treeNode)
 	walk = func(nodes []*treeNode) {
-		for _, n := range nodes {
+		for i := len(nodes) - 1; i >= 0; i-- {
+			n := nodes[i]
 			tm.flatList = append(tm.flatList, n)
 			if n.layer.Folder() && !n.collapsed {
 				walk(n.children)
@@ -201,7 +202,6 @@ func (tm *treeModel) render(width int) string {
 		var indicator string
 		switch prefix {
 		case prefixForce:
-			// ! 付きはインジケータなし、名前の後にポストフィックス
 			indicator = "  "
 		case prefixRadio:
 			if node.layer.Visible() {
@@ -217,7 +217,7 @@ func (tm *treeModel) render(width int) string {
 			}
 		}
 
-		// Fold indicator for folders
+		// Fold indicator for folders (placed after visibility indicator)
 		fold := ""
 		if node.layer.Folder() {
 			if node.collapsed {
@@ -227,19 +227,20 @@ func (tm *treeModel) render(width int) string {
 			}
 		}
 
-		// Indent
+		// Indent: folders at this depth use 2-space indent per level,
+		// non-folders get 1 extra space so they sit inside the parent's fold marker.
 		indent := strings.Repeat("  ", node.depth)
+		if !node.layer.Folder() && node.depth > 0 {
+			indent += " "
+		}
 
 		// Layer name
 		name := stripPSDToolPrefix(node.layer.Name)
 		if node.layer.Folder() {
 			name += "/"
 		}
-		if prefix == prefixForce {
-			name += " !"
-		}
 
-		line := fmt.Sprintf("%s%s%s%s", indent, fold, indicator, name)
+		line := fmt.Sprintf("%s%s%s%s", indent, indicator, fold, name)
 
 		// Truncate to width (rune-aware would be better but ok for now)
 		runes := []rune(line)
