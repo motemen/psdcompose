@@ -67,3 +67,4 @@ psdcompose character.psd -w result.png 表情/笑い
 
 - ブレンドモードは Normal のみサポート（他はすべて Normal として合成）
 - TUIのプレビューは [Kitty グラフィクスプロトコル](https://sw.kovidgoyal.net/kitty/graphics-protocol/) 対応ターミナル（Kitty など）が必要
+- Kitty グラフィクスプロトコル未対応のターミナル（例: WezTerm など）ではTUIプレビューは動作しません
