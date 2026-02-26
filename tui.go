@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -26,17 +27,19 @@ type exportDoneMsg struct {
 	err  error
 }
 
+type clearStatusMsg struct{}
+
 type model struct {
-	layers      []psd.Layer
-	canvasRect  image.Rectangle
-	tree        treeModel
-	termW       int
-	termH       int
-	previewPNG  []byte
-	imageDirty  bool // true when image needs to be (re-)transmitted
-	baseName    string
-	exportCount int
-	statusMsg   string
+	layers       []psd.Layer
+	canvasRect   image.Rectangle
+	tree         treeModel
+	termW        int
+	termH        int
+	previewPNG []byte
+	imageDirty bool // true when image needs to be (re-)transmitted
+	baseName   string
+	exportCount  int
+	statusMsg    string
 }
 
 func runTUI(psdFile string) error {
@@ -62,7 +65,7 @@ func runTUI(psdFile string) error {
 		baseName:   baseName,
 		tree: treeModel{
 			roots:  roots,
-			height: 20, // updated on WindowSizeMsg
+			height: 17, // updated on WindowSizeMsg; 20 - border(2) - footer(1)
 		},
 	}
 	m.tree.flatten()
@@ -105,7 +108,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.termW = msg.Width
 		m.termH = msg.Height
-		m.tree.height = msg.Height - 4 // room for border + help + status
+		m.tree.height = msg.Height - 3 // room for border(2) + footer(1)
 		m.tree.ensureVisible()
 		m.imageDirty = true
 		return m, m.composeCmd()
@@ -133,6 +136,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.exportCount++
 			m.statusMsg = "Exporting..."
 			return m, m.exportCmd()
+		case "ctrl+l":
+			m.imageDirty = true
+			return m, tea.ClearScreen
 		}
 
 	case exportDoneMsg:
@@ -141,6 +147,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.statusMsg = fmt.Sprintf("Saved to %s", msg.path)
 		}
+		return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg {
+			return clearStatusMsg{}
+		})
+
+	case clearStatusMsg:
+		m.statusMsg = ""
 
 	case composeDoneMsg:
 		m.previewPNG = msg.pngData
@@ -198,11 +210,12 @@ func (m model) View() string {
 	}
 	treeContent := m.tree.render(contentWidth)
 
-	// Build footer lines inside the border
-	helpLine := lipgloss.NewStyle().Faint(true).Render("j/k:移動 ←→:開閉 Space:切替 e:書出 q:終了")
-	footer := helpLine
+	// Build footer (always exactly 1 line to keep layout stable)
+	var footer string
 	if m.statusMsg != "" {
-		footer = m.statusMsg + "\n" + footer
+		footer = m.statusMsg
+	} else {
+		footer = lipgloss.NewStyle().Faint(true).Render("j/k:移動 ←→:開閉 Space:切替 e:書出 q:終了")
 	}
 	treeWithFooter := treeContent + "\n" + footer
 
