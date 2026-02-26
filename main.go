@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -32,36 +33,40 @@ func getPSDToolPrefix(name string) psdToolPrefix {
 	return prefixNone
 }
 
-func usage() {
-	fmt.Fprintf(os.Stderr, "Usage:\n")
-	fmt.Fprintf(os.Stderr, "  psdcompose <file.psd>                              (TUI mode)\n")
-	fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -layers[=tree|list]       (default: tree)\n")
-	fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -write=<output.png> [layer-path ...]\n")
-	os.Exit(1)
-}
-
 func main() {
+	fs := flag.NewFlagSet("psdcompose", flag.ExitOnError)
+	var layersMode string
+	var writeFile string
+	fs.StringVar(&layersMode, "layers", "", "list layers (tree or list)")
+	fs.StringVar(&writeFile, "write", "", "output PNG file")
+	fs.StringVar(&writeFile, "w", "", "output PNG file (shorthand)")
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage:\n")
+		fmt.Fprintf(os.Stderr, "  psdcompose <file.psd>                              (TUI mode)\n")
+		fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -layers[=tree|list]          (default: tree)\n")
+		fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -write <output.png> [layer-path ...]\n")
+		fmt.Fprintf(os.Stderr, "  psdcompose <file.psd> -w <output.png> [layer-path ...]\n")
+	}
+
 	if len(os.Args) < 2 {
-		usage()
+		fs.Usage()
+		os.Exit(1)
 	}
 
 	psdFile := os.Args[1]
-	args := os.Args[2:]
 
-	// Parse flags from remaining args
-	var layersMode, writeFile string
-	var rest []string
-	for _, arg := range args {
-		switch {
-		case arg == "-layers":
-			layersMode = "tree"
-		case strings.HasPrefix(arg, "-layers="):
-			layersMode = strings.TrimPrefix(arg, "-layers=")
-		case strings.HasPrefix(arg, "-write="):
-			writeFile = strings.TrimPrefix(arg, "-write=")
-		default:
-			rest = append(rest, arg)
+	// -layers without value defaults to "tree"
+	args := make([]string, 0, len(os.Args[2:]))
+	for _, arg := range os.Args[2:] {
+		if arg == "-layers" || arg == "--layers" {
+			args = append(args, "-layers=tree")
+		} else {
+			args = append(args, arg)
 		}
+	}
+
+	if err := fs.Parse(args); err != nil {
+		os.Exit(1)
 	}
 
 	var err error
@@ -69,7 +74,7 @@ func main() {
 	case layersMode != "":
 		err = runList(psdFile, layersMode)
 	case writeFile != "":
-		err = runCompose(psdFile, writeFile, rest)
+		err = runCompose(psdFile, writeFile, fs.Args())
 	default:
 		err = runTUI(psdFile)
 	}
